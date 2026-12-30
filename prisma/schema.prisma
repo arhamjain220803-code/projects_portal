@@ -1,0 +1,413 @@
+// Project CAPEX & Invoice Management Portal - relational schema.
+//
+// Local dev: SQLite (zero install). Production: switch provider to "postgresql".
+// SQLite has no native enums in Prisma, so status/role columns are Strings whose
+// allowed values are defined and validated in src/lib/constants.ts.
+// Money columns use Decimal - never floats.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------- Users / RBAC
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         String // ADMIN | PROJECT_TEAM | FINANCE | MANAGEMENT
+  active       Boolean  @default(true)
+  /// Set when an Admin creates the user or resets the password: the user must choose a new one at next sign-in.
+  mustChangePassword Boolean @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  ownedProjects   Project[]          @relation("ProjectOwner")
+  createdProjects Project[]          @relation("ProjectCreator")
+  approvals       Approval[]
+  payments        Payment[]
+  documents       Document[]
+  auditLogs       AuditLog[]
+  piSubmitted     PurchaseIndent[]   @relation("PiSubmittedBy")
+  piApproved      PurchaseIndent[]   @relation("PiApprovedBy")
+  poSubmitted     PurchaseOrder[]    @relation("PoSubmittedBy")
+  poApproved      PurchaseOrder[]    @relation("PoApprovedBy")
+  invSubmitted    TaxInvoice[]       @relation("InvSubmittedBy")
+  invApproved     TaxInvoice[]       @relation("InvApprovedBy")
+  invMatchVerify  TaxInvoice[]       @relation("InvMatchVerifiedBy")
+  emailsCreated   EmailCommunication[] @relation("EmailCreatedBy")
+  emailsVerified  EmailCommunication[] @relation("EmailVerifiedBy")
+  aiExtractions   AiExtraction[]
+}
+
+// ---------------------------------------------------------------- Master data
+model Store {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  name      String
+  city      String?
+  state     String?
+  address   String?
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  projects  Project[]
+}
+
+model ProjectFormat {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  description String?
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  projects    Project[]
+}
+
+model Category {
+  id                String            @id @default(cuid())
+  name              String            @unique
+  description       String?
+  sortOrder         Int               @default(0)
+  active            Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  subcategories     Subcategory[]
+  projectCategories ProjectCategory[]
+}
+
+model Subcategory {
+  id         String           @id @default(cuid())
+  categoryId String
+  name       String
+  active     Boolean          @default(true)
+  createdAt  DateTime         @default(now())
+  category   Category         @relation(fields: [categoryId], references: [id])
+  pis        PurchaseIndent[]
+  invoices   TaxInvoice[]
+
+  @@unique([categoryId, name])
+}
+
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------- Projects
+model Project {
+  id          String    @id @default(cuid())
+  name        String
+  storeId     String
+  formatId    String?
+  startDate   DateTime
+  description String?
+  budget      Decimal?
+  ownerId     String?
+  status      String    @default("PLANNED") // PLANNED | ONGOING | ON_HOLD | COMPLETED | CANCELLED
+  createdById String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  store      Store              @relation(fields: [storeId], references: [id])
+  format     ProjectFormat?     @relation(fields: [formatId], references: [id])
+  owner      User?              @relation("ProjectOwner", fields: [ownerId], references: [id])
+  createdBy  User               @relation("ProjectCreator", fields: [createdById], references: [id])
+  categories ProjectCategory[]
+  pis        PurchaseIndent[]
+  pos        PurchaseOrder[]
+  invoices   TaxInvoice[]
+  documents  Document[]
+  emails     EmailCommunication[]
+  auditLogs  AuditLog[]
+
+  @@index([storeId])
+  @@index([status])
+}
+
+// A category enabled on a specific project (optionally with its own budget).
+model ProjectCategory {
+  id         String           @id @default(cuid())
+  projectId  String
+  categoryId String
+  budget     Decimal?
+  createdAt  DateTime         @default(now())
+  project    Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  category   Category         @relation(fields: [categoryId], references: [id])
+  pis        PurchaseIndent[]
+  invoices   TaxInvoice[]
+
+  @@unique([projectId, categoryId])
+}
+
+// ---------------------------------------------------------------- Transactions
+model PurchaseIndent {
+  id                String    @id @default(cuid())
+  projectId         String
+  projectCategoryId String
+  subcategoryId     String
+  piNumber          String    @unique
+  piDate            DateTime
+  amount            Decimal
+  description       String?
+  status            String    @default("DRAFT") // DRAFT | SUBMITTED | APPROVED | REJECTED | COMPLETED | CANCELLED
+  startDate         DateTime?
+  submissionDate    DateTime?
+  approvalDate      DateTime?
+  completionDate    DateTime?
+  submittedById     String?
+  approvedById      String?
+  createdById       String
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  project         Project         @relation(fields: [projectId], references: [id])
+  projectCategory ProjectCategory @relation(fields: [projectCategoryId], references: [id])
+  subcategory     Subcategory     @relation(fields: [subcategoryId], references: [id])
+  submittedBy     User?           @relation("PiSubmittedBy", fields: [submittedById], references: [id])
+  approvedBy      User?           @relation("PiApprovedBy", fields: [approvedById], references: [id])
+  pos             PurchaseOrder[]
+  documents       Document[]
+  emails          EmailCommunication[]
+  approvals       Approval[]
+
+  @@index([projectId])
+}
+
+model PurchaseOrder {
+  id             String    @id @default(cuid())
+  projectId      String
+  piId           String
+  poNumber       String    @unique
+  poDate         DateTime
+  vendorName     String
+  amount         Decimal // PO value - assumed GST-inclusive (see docs/CLARIFICATIONS.md #4)
+  gstAmount      Decimal?
+  description    String?
+  status         String    @default("DRAFT")
+  startDate      DateTime?
+  submissionDate DateTime?
+  approvalDate   DateTime?
+  completionDate DateTime?
+  submittedById  String?
+  approvedById   String?
+  createdById    String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project      Project             @relation(fields: [projectId], references: [id])
+  pi           PurchaseIndent      @relation(fields: [piId], references: [id])
+  submittedBy  User?               @relation("PoSubmittedBy", fields: [submittedById], references: [id])
+  approvedBy   User?               @relation("PoApprovedBy", fields: [approvedById], references: [id])
+  invoiceLinks InvoicePoMapping[]
+  advances     Payment[]
+  documents    Document[]
+  emails       EmailCommunication[]
+  approvals    Approval[]
+
+  @@index([projectId])
+  @@index([piId])
+}
+
+model TaxInvoice {
+  id                String    @id @default(cuid())
+  // Project / category / subcategory are stored ONCE on the invoice so CAPEX is
+  // never double-counted when an invoice is mapped to several POs.
+  projectId         String
+  projectCategoryId String
+  subcategoryId     String
+  invoiceNumber     String
+  invoiceDate       DateTime
+  vendorName        String
+  vendorKey         String // normalised vendor name, used for duplicate detection
+  taxableAmount     Decimal
+  gstAmount         Decimal
+  totalAmount       Decimal // "Invoice Net Value" = taxable + GST (see CLARIFICATIONS #3)
+  approvalStatus    String    @default("DRAFT") // DRAFT | SUBMITTED | APPROVED | REJECTED | DISPUTED
+  matchStatus       String    @default("PENDING_VERIFICATION") // MATCHED | PARTIALLY_MATCHED | MISMATCH | PENDING_VERIFICATION
+  matchVerifiedAt   DateTime?
+  matchVerifiedById String?
+  paymentStatus     String    @default("PENDING") // PENDING | PARTIALLY_PAID | PAID | ON_HOLD
+  startDate         DateTime?
+  submissionDate    DateTime?
+  approvalDate      DateTime?
+  completionDate    DateTime?
+  submittedById     String?
+  approvedById      String?
+  remarks           String?
+  createdById       String
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  project         Project            @relation(fields: [projectId], references: [id])
+  projectCategory ProjectCategory    @relation(fields: [projectCategoryId], references: [id])
+  subcategory     Subcategory        @relation(fields: [subcategoryId], references: [id])
+  submittedBy     User?              @relation("InvSubmittedBy", fields: [submittedById], references: [id])
+  approvedBy      User?              @relation("InvApprovedBy", fields: [approvedById], references: [id])
+  matchVerifiedBy User?              @relation("InvMatchVerifiedBy", fields: [matchVerifiedById], references: [id])
+  poLinks         InvoicePoMapping[]
+  approvals       Approval[]
+  payments        Payment[]
+  documents       Document[]
+  emails          EmailCommunication[]
+  aiExtractions   AiExtraction[]
+
+  @@unique([vendorKey, invoiceNumber]) // no duplicate invoice processing
+  @@index([projectId])
+  @@index([approvalStatus])
+}
+
+// Many-to-many invoice <-> PO link. Financial amounts live on the invoice only;
+// allocatedAmount is informational (how much of the invoice is charged to this PO).
+model InvoicePoMapping {
+  id              String        @id @default(cuid())
+  invoiceId       String
+  poId            String
+  allocatedAmount Decimal?
+  createdAt       DateTime      @default(now())
+  invoice         TaxInvoice    @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  po              PurchaseOrder @relation(fields: [poId], references: [id])
+
+  @@unique([invoiceId, poId])
+}
+
+// Append-only approval trail for PI / PO / Invoice status decisions.
+model Approval {
+  id         String          @id @default(cuid())
+  entityType String // PI | PO | INVOICE
+  piId       String?
+  poId       String?
+  invoiceId  String?
+  action     String // SUBMIT | APPROVE | REJECT | DISPUTE | REVOKE | COMPLETE | CANCEL
+  fromStatus String?
+  toStatus   String
+  comment    String?
+  userId     String
+  createdAt  DateTime        @default(now())
+  user       User            @relation(fields: [userId], references: [id])
+  pi         PurchaseIndent? @relation(fields: [piId], references: [id])
+  po         PurchaseOrder?  @relation(fields: [poId], references: [id])
+  invoice    TaxInvoice?     @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId])
+}
+
+/// kind = INVOICE            -> paid against a tax invoice (invoiceId set)
+///        ADVANCE            -> advance paid against a PO before invoicing (poId set)
+///        ADVANCE_ADJUSTMENT -> part of an advance applied to an invoice (invoiceId + advanceId set)
+/// Payments never affect CAPEX. See docs/CLARIFICATIONS.md #20.
+model Payment {
+  id              String         @id @default(cuid())
+  kind            String         @default("INVOICE")
+  invoiceId       String?
+  poId            String?
+  advanceId       String?
+  amount          Decimal
+  paymentDate     DateTime
+  referenceNumber String
+  mode            String // NEFT | RTGS | IMPS | CHEQUE | UPI | OTHER
+  remarks         String?
+  createdById     String
+  createdAt       DateTime       @default(now())
+  invoice         TaxInvoice?    @relation(fields: [invoiceId], references: [id])
+  po              PurchaseOrder? @relation(fields: [poId], references: [id])
+  advance         Payment?       @relation("AdvanceAdjustments", fields: [advanceId], references: [id])
+  adjustments     Payment[]      @relation("AdvanceAdjustments")
+  createdBy       User           @relation(fields: [createdById], references: [id])
+
+  @@index([invoiceId])
+  @@index([poId])
+  @@index([advanceId])
+}
+
+model Document {
+  id           String          @id @default(cuid())
+  docType      String // PI | PO | INVOICE | EMAIL | OTHER
+  projectId    String
+  piId         String?
+  poId         String?
+  invoiceId    String?
+  originalName String
+  storedPath   String // relative to STORAGE_DIR, never exposed to clients
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  uploadedById String
+  createdAt    DateTime        @default(now())
+  project      Project         @relation(fields: [projectId], references: [id])
+  pi           PurchaseIndent? @relation(fields: [piId], references: [id])
+  po           PurchaseOrder?  @relation(fields: [poId], references: [id])
+  invoice      TaxInvoice?     @relation(fields: [invoiceId], references: [id])
+  uploadedBy   User            @relation(fields: [uploadedById], references: [id])
+  extractions  AiExtraction[]
+
+  @@index([projectId])
+}
+
+// Original AI extraction + comparison result, kept for audit.
+model AiExtraction {
+  id          String     @id @default(cuid())
+  invoiceId   String
+  documentId  String?
+  provider    String // anthropic | rule-based
+  model       String?
+  extracted   String // JSON of extracted fields
+  comparison  String // JSON of per-field comparison
+  matchStatus String
+  error       String?
+  createdById String
+  createdAt   DateTime   @default(now())
+  invoice     TaxInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  document    Document?  @relation(fields: [documentId], references: [id])
+  createdBy   User       @relation(fields: [createdById], references: [id])
+}
+
+model EmailCommunication {
+  id                 String          @id @default(cuid())
+  projectId          String
+  piId               String?
+  poId               String?
+  invoiceId          String?
+  source             String          @default("MANUAL") // MANUAL | OUTLOOK
+  externalMessageId  String?
+  subject            String
+  sender             String
+  recipients         String
+  emailDate          DateTime
+  attachments        String? // JSON array of {name,size}
+  webLink            String?
+  verificationStatus String          @default("UNVERIFIED") // UNVERIFIED | VERIFIED | REJECTED
+  verifiedById       String?
+  verifiedAt         DateTime?
+  createdById        String
+  createdAt          DateTime        @default(now())
+  project            Project         @relation(fields: [projectId], references: [id])
+  pi                 PurchaseIndent? @relation(fields: [piId], references: [id])
+  po                 PurchaseOrder?  @relation(fields: [poId], references: [id])
+  invoice            TaxInvoice?     @relation(fields: [invoiceId], references: [id])
+  createdBy          User            @relation("EmailCreatedBy", fields: [createdById], references: [id])
+  verifiedBy         User?           @relation("EmailVerifiedBy", fields: [verifiedById], references: [id])
+
+  @@index([projectId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String // e.g. INVOICE_APPROVED, PROJECT_UPDATED
+  entityType String
+  entityId   String
+  projectId  String?
+  before     String? // JSON snapshot
+  after      String? // JSON snapshot
+  createdAt  DateTime @default(now())
+  user       User?    @relation(fields: [userId], references: [id])
+  project    Project? @relation(fields: [projectId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([projectId])
+}
