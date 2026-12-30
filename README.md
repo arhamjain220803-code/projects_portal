@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Project CAPEX & Invoice Management Portal
 
 A centralised portal for store projects:
@@ -105,3 +106,6 @@ docs/                architecture & business clarifications
 ```
 
 > **Note:** this folder is inside OneDrive. `node_modules`, `.next` and the SQLite DB sync slowly and can get locked. Consider moving the project to a non-synced folder (e.g. `C:\dev\capex-portal`) or excluding those folders from sync.
+=======
+# projects_portal
+>>>>>>> 86a78313ce896fb46f742a2ddeef64acdeb90f90
