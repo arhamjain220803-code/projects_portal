@@ -95,8 +95,7 @@ export function projectWhere(f: Partial<Filters>): Prisma.ProjectWhereInput {
   if (f.startFrom || f.startTo) where.startDate = { ...(f.startFrom ? { gte: f.startFrom } : {}), ...(f.startTo ? { lte: f.startTo } : {}) };
   if (f.categoryId) where.categories = { some: { categoryId: f.categoryId } };
   if (f.search) {
-    // SQLite LIKE is already case-insensitive; PostgreSQL needs mode: insensitive (not in the SQLite client types).
-    const c = (process.env.DATABASE_URL ?? "").startsWith("postgres") ? ({ contains: f.search, mode: "insensitive" } as unknown as { contains: string }) : { contains: f.search };
+    const c = { contains: f.search, mode: "insensitive" as const };
     where.OR = [{ name: c }, { store: { name: c } }, { store: { code: c } }];
   }
   return where;

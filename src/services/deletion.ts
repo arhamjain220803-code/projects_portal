@@ -10,19 +10,15 @@
  *    (the audit log itself is never deleted);
  *  - documents attached to a deleted record are removed with it, including the stored file.
  */
-import { unlink } from "node:fs/promises";
-import path from "node:path";
 import { audit } from "@/lib/audit";
 import { prisma, type Tx } from "@/lib/db";
 import { badRequest, conflict, notFound } from "@/lib/errors";
+import { removeFiles } from "@/lib/storage";
 import type { ActorRef } from "./types";
 
 export const DELETABLE = ["project", "pi", "po", "invoice", "document", "store", "format", "category", "subcategory"] as const;
 export type Deletable = (typeof DELETABLE)[number];
 
-function storageRoot() {
-  return path.resolve(process.cwd(), process.env.STORAGE_DIR ?? "./storage/uploads");
-}
 
 function needReason(reason: string | null | undefined): string {
   const r = (reason ?? "").trim();
@@ -41,16 +37,6 @@ async function deleteDocs(tx: Tx, where: { projectId?: string; piId?: string; po
   return docs.map((d) => d.storedPath);
 }
 
-/** Remove stored files after the database change has committed (best effort; a leftover file is harmless). */
-async function removeFiles(paths: string[]) {
-  const root = storageRoot();
-  await Promise.all(
-    paths.map(async (rel) => {
-      const abs = path.resolve(root, rel);
-      if (abs.startsWith(root)) await unlink(abs).catch(() => undefined);
-    }),
-  );
-}
 
 async function run(fn: (tx: Tx) => Promise<string[]>) {
   const files = await prisma.$transaction(fn);

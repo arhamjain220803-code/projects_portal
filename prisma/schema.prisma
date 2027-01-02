@@ -1,8 +1,9 @@
 // Project CAPEX & Invoice Management Portal - relational schema.
 //
-// Local dev: SQLite (zero install). Production: switch provider to "postgresql".
-// SQLite has no native enums in Prisma, so status/role columns are Strings whose
-// allowed values are defined and validated in src/lib/constants.ts.
+// Database: PostgreSQL on Supabase (local tests use a throw-away embedded PostgreSQL).
+//   DATABASE_URL = Supabase transaction pooler (port 6543) + ?pgbouncer=true&connection_limit=1  (app, serverless)
+//   DIRECT_URL   = Supabase session pooler (port 5432)                                          (migrations)
+// Status/role columns are Strings whose allowed values are defined and validated in src/lib/constants.ts.
 // Money columns use Decimal - never floats.
 
 generator client {
@@ -10,8 +11,9 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // ---------------------------------------------------------------- Users / RBAC

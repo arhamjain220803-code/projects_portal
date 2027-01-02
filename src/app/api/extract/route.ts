@@ -3,7 +3,7 @@ import { badRequest } from "@/lib/errors";
 import { aiConfigured, describeAiError, extractForPrefill, PREFILL_KINDS, type PrefillKind } from "@/lib/ai/extractor";
 import { readUpload } from "@/services/documents";
 
-export const maxDuration = 120;
+export const maxDuration = 60; // Vercel Hobby limit; OCR of a few pages takes ~2-10 s
 
 /** GET: is automatic document reading switched on? */
 export const GET = apiHandler("txn:write", async () => ({ enabled: aiConfigured() }));

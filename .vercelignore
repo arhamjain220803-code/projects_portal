@@ -1,0 +1,16 @@
+# Never upload secrets or local data to Vercel
+.env
+.env.*
+!.env.example
+prisma/*.db
+prisma/*.db-journal
+prisma/backups/
+storage/
+samples/
+users*.csv
+credentials-*.csv
+.next/
+.next-*/
+coverage/
+node_modules/
+*.tsbuildinfo

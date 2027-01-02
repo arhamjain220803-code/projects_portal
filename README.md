@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Project CAPEX & Invoice Management Portal
 
 A centralised portal for store projects:
@@ -10,7 +9,7 @@ Approved Project CAPEX is calculated live in the backend, and **only approved in
 
 ## Run locally in VS Code
 
-**Prerequisite:** Node.js 20 or newer (tested on 24). No database install is needed, because local dev uses SQLite.
+**Prerequisite:** Node.js 22.9 or newer (tested on 24). Data is stored in **Supabase** (PostgreSQL + Storage); see [docs/GO-LIVE.md](docs/GO-LIVE.md) §1 for creating the project and getting the connection values.
 
 ```bash
 # 1. Install dependencies
@@ -20,12 +19,12 @@ npm approve-scripts prisma @prisma/client @prisma/engines esbuild && npm rebuild
 
 # 2. Configure environment
 cp .env.example .env
-#    then set AUTH_SECRET to a long random string:
+#    fill in DATABASE_URL, DIRECT_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
+#    and set AUTH_SECRET to a long random string:
 node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 
-# 3. Create the database and load sample data
-npx prisma migrate deploy
-npm run db:seed          # master lists; add `npm run db:seed:demo` for sample data
+# 3. Create the tables, master lists and private storage bucket (safe to re-run)
+npm run supabase:setup
 
 # 4. Start the app
 npm run dev          # http://localhost:3000
@@ -33,7 +32,7 @@ npm run dev          # http://localhost:3000
 
 In VS Code you can also press **F5**: [.vscode/launch.json](.vscode/launch.json) has "Next.js: dev server" and "Vitest: run tests" configurations.
 
-### Sample logins (`npm run db:seed:demo`, password `Password@123`)
+### Sample logins (`npm run db:seed:demo` on an empty, non-production database; password `Password@123`)
 
 | Email | Role | Can do |
 |-------|------|--------|
@@ -49,15 +48,17 @@ The seeded **Pune Store** project reproduces the PRD §8.2 example. INV001 (₹1
 | Command | Purpose |
 |---------|---------|
 | `npm run dev` | Development server |
-| `npm test` | Unit and integration tests (Vitest; uses a throw-away temp SQLite DB) |
+| `npm test` | Unit and integration tests (Vitest; starts a throw-away local PostgreSQL, no Supabase needed) |
 | `npm run typecheck` | TypeScript check |
 | `npm run build && npm start` | Production build and serve |
 | `npm run db:migrate` | Create a new migration after editing `prisma/schema.prisma` |
 | `npm run db:seed` | Master lists only (categories, subcategories, formats); safe for production |
 | `npm run db:seed:demo` | Demo users and sample projects (empty local database only) |
 | `npm run users:import -- users.csv` | Create logins in bulk with temporary passwords ([template](scripts/users-template.csv)) |
-| `npm run golive:reset -- --yes --keep <admin email>` | Clear all data except master lists (backs up first) |
-| `npm run db:reset` | **Destroys** the local dev DB, re-applies migrations and re-seeds |
+| `npm run supabase:setup` | Apply migrations, load master lists, create/check the private bucket, check security |
+| `npm run supabase:migrate-data -- --dry-run` / `-- --yes` | One-time copy of the old local SQLite data (`prisma/dev.db`) into an empty Supabase |
+| `npm run golive:reset -- --yes --keep <admin email>` | Clear all data except master lists (take a Supabase backup first) |
+| `npm run db:reset` | **Destroys** a local PostgreSQL database and re-seeds it (refuses non-local URLs) |
 | `npm run db:studio` | Browse the database |
 
 ## Optional integrations
@@ -85,12 +86,9 @@ The portal then compares these with the linked PO(s). Results are advisory: a Fi
 
 **Outlook (Microsoft Graph).** Register an Azure AD app with the *application* permission `Mail.Read` and have an admin grant consent. Ideally restrict the app to the projects mailbox using an Exchange application access policy. Then set `OUTLOOK_TENANT_ID`, `OUTLOOK_CLIENT_ID`, `OUTLOOK_CLIENT_SECRET` and `OUTLOOK_MAILBOX`. "Find in Outlook" then appears on PI, PO, invoice and project pages. Email references can always be added manually.
 
-## Moving to PostgreSQL (production)
+## Hosting
 
-1. In `prisma/schema.prisma`, set `provider = "postgresql"` and point `DATABASE_URL` at Postgres.
-2. Regenerate migrations for Postgres: remove `prisma/migrations`, then run `npx prisma migrate dev --name init`.
-3. Deploy with `npx prisma migrate deploy`.
-4. Back up the database and the `STORAGE_DIR` folder (or move documents to blob storage).
+Production runs on **Vercel + Supabase**: [docs/GO-LIVE.md](docs/GO-LIVE.md). Database schema changes: edit `prisma/schema.prisma`, run `npm run db:migrate` against a local or development PostgreSQL (never production), commit the new folder in `prisma/migrations/`; the Vercel build applies it with `prisma migrate deploy`.
 
 ## Project layout
 
@@ -105,7 +103,4 @@ tests/               unit + integration tests
 docs/                architecture & business clarifications
 ```
 
-> **Note:** this folder is inside OneDrive. `node_modules`, `.next` and the SQLite DB sync slowly and can get locked. Consider moving the project to a non-synced folder (e.g. `C:\dev\capex-portal`) or excluding those folders from sync.
-=======
-# projects_portal
->>>>>>> 86a78313ce896fb46f742a2ddeef64acdeb90f90
+> **Note:** this folder is inside OneDrive. `node_modules` and `.next` sync slowly and can get locked. Consider moving the project to a non-synced folder (e.g. `C:\dev\capex-portal`) or excluding those folders from sync.

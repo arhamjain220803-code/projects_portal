@@ -4,8 +4,8 @@
  * an authenticated download route.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { getFile, putFile, StorageError } from "@/lib/storage";
 import { prisma } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { badRequest, notFound } from "@/lib/errors";
@@ -26,9 +26,6 @@ const ALLOWED: Record<string, string> = {
   ".csv": "text/csv",
 };
 
-function storageRoot() {
-  return path.resolve(process.cwd(), process.env.STORAGE_DIR ?? "./storage/uploads");
-}
 
 function maxBytes() {
   return Number(process.env.MAX_UPLOAD_MB ?? 15) * 1024 * 1024;
@@ -91,10 +88,12 @@ export async function saveDocument(file: File, target: UploadTarget, actor: Acto
 
   const sha256 = createHash("sha256").update(buf).digest("hex");
   const now = new Date();
-  const rel = path.join(String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), `${randomUUID()}${ext}`);
-  const abs = path.join(storageRoot(), rel);
-  await mkdir(path.dirname(abs), { recursive: true });
-  await writeFile(abs, buf, { flag: "wx" });
+  const rel = [String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), `${randomUUID()}${ext}`].join("/");
+  try {
+    await putFile(rel, buf, ALLOWED[ext]);
+  } catch (err) {
+    throw badRequest(err instanceof StorageError ? err.message : "Could not store the document");
+  }
 
   return prisma.$transaction(async (tx) => {
     const doc = await tx.document.create({
@@ -105,7 +104,7 @@ export async function saveDocument(file: File, target: UploadTarget, actor: Acto
         poId: target.poId ?? null,
         invoiceId: target.invoiceId ?? null,
         originalName,
-        storedPath: rel.split(path.sep).join("/"),
+        storedPath: rel,
         mimeType: ALLOWED[ext],
         sizeBytes: buf.length,
         sha256,
@@ -121,8 +120,11 @@ export async function saveDocument(file: File, target: UploadTarget, actor: Acto
 export async function readDocument(id: string) {
   const doc = await prisma.document.findUnique({ where: { id } });
   if (!doc) throw notFound("Document");
-  const abs = path.resolve(storageRoot(), doc.storedPath);
-  if (!abs.startsWith(storageRoot())) throw notFound("Document"); // path traversal guard
-  const data = await readFile(abs);
+  let data: Buffer;
+  try {
+    data = await getFile(doc.storedPath);
+  } catch {
+    throw notFound("Document file");
+  }
   return { doc, data };
 }

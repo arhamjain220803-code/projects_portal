@@ -15,3 +15,7 @@ users*.csv
 !scripts/users-template.csv
 credentials-*.csv
 .next-*/
+
+.vercel
+.env*
+!.env.example

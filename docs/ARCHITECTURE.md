@@ -17,8 +17,9 @@ Next.js 15 app (Node runtime)
  └─ lib/export.ts ............ CSV / Excel (exceljs) / PDF (pdfkit)
         │ Prisma ORM
         ▼
-Relational DB (SQLite for local dev → PostgreSQL in production)
-Document store: ./storage/uploads (outside web root; served only via authenticated route)
+PostgreSQL on Supabase (pooled connection; RLS on, public API roles revoked)
+Document store: Supabase Storage private bucket via lib/storage.ts (served only via authenticated route;
+                local ./storage/uploads only in development/tests)
 ```
 
 **Key decisions**
@@ -46,7 +47,7 @@ User (role: ADMIN | PROJECT_TEAM | FINANCE | MANAGEMENT), Setting (key/value)
 ```
 
 The full schema with comments is in [prisma/schema.prisma](../prisma/schema.prisma). Status values are validated in
-[src/lib/constants.ts](../src/lib/constants.ts). SQLite has no enums; they become native enums easily on Postgres.
+[src/lib/constants.ts](../src/lib/constants.ts). They are stored as text so new statuses need no database change.
 
 **Integrity rules enforced in services**
 
@@ -154,7 +155,7 @@ Dev: `prisma`, `typescript`, `tailwindcss`, `vitest`, `tsx`.
 
 ## 8. Production notes
 
-- Switch `provider` to `postgresql` in `schema.prisma`, delete `prisma/migrations`, run `prisma migrate dev --name init` against Postgres, then deploy with `prisma migrate deploy`.
-- Back up the database (e.g. `pg_dump` / managed snapshots) **and** `STORAGE_DIR`; for multi-instance deployments move documents to S3 or Azure Blob.
+- Hosting is Vercel + Supabase (see GO-LIVE.md). Migrations live in `prisma/migrations` (PostgreSQL) and are applied by `prisma migrate deploy` during the Vercel build, through `DIRECT_URL`.
+- Back up the database (Supabase Pro daily backups / `pg_dump`) **and** the Storage bucket, which database backups do not include.
 - Login throttling is in-memory; use Redis for multiple instances.
 - Set a strong `AUTH_SECRET` and serve over HTTPS (cookies are `secure` in production).

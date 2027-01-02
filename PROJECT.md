@@ -143,7 +143,9 @@ Pending CAPEX  = sum of Draft + Submitted + Disputed invoices
 | Layer | Choice |
 |-------|--------|
 | App | Next.js 15 (App Router, React 19), TypeScript, Tailwind CSS |
-| Database | Prisma ORM. SQLite for local development, PostgreSQL recommended for production |
+| Database | Prisma ORM on PostgreSQL, hosted on Supabase (row-level security on, public API roles locked out). Tests use a throw-away embedded PostgreSQL |
+| File storage | Supabase Storage, private bucket `documents` (local folder only in development/tests) |
+| Hosting | Vercel (Mumbai region) + Supabase (Mumbai) |
 | Auth | Email + password (bcrypt), signed session cookie (JWT, httpOnly), login throttling |
 | Validation | zod |
 | Exports | exceljs (Excel), pdfkit (PDF), CSV |
@@ -225,17 +227,22 @@ The local database was cleared for go-live on 30 December 2026. One local login 
 | `npm run db:seed` | Master lists only (categories, subcategories, formats); safe for production |
 | `npm run db:seed:demo` | Demo users and sample projects (empty local database only) |
 | `npm run users:import -- users.csv` | Create logins in bulk with temporary passwords |
-| `npm run golive:reset -- --yes --keep <admin email>` | Clear all data except master lists (backs up first) |
-| `npm run db:reset` | **Erases** the local database and re-seeds it |
+| `npm run supabase:setup` | Apply migrations, load master lists, create/check the private bucket and security |
+| `npm run supabase:migrate-data -- --yes` | One-time copy of the old local SQLite data into an empty Supabase |
+| `npm run golive:reset -- --yes --keep <admin email>` | Clear all data except master lists (take a Supabase backup first) |
+| `npm run db:reset` | **Erases** a local PostgreSQL database and re-seeds it (refuses non-local URLs) |
 | `npm run db:studio` | Browse the database |
 
 ## 9. Configuration (`.env`)
 
 | Setting | Purpose |
 |---------|---------|
-| `DATABASE_URL` | Database connection (`file:./dev.db` locally) |
+| `DATABASE_URL` | Supabase transaction pooler (port 6543) + `?pgbouncer=true&connection_limit=1` |
+| `DIRECT_URL` | Supabase session pooler (port 5432), used for migrations |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET` | Document storage (service-role key is server-only and secret) |
+| `BOOTSTRAP_ADMIN_EMAIL`, `_NAME`, `_PASSWORD` | First Admin, created by the seed only on an empty database |
 | `AUTH_SECRET`, `SESSION_HOURS` | Session signing secret and lifetime |
-| `STORAGE_DIR`, `MAX_UPLOAD_MB` | Upload folder and size limit |
+| `STORAGE_DIR`, `MAX_UPLOAD_MB` | Local upload folder (development only) and size limit (4 on Vercel) |
 | `AI_PROVIDER` | `local` (default), `deepseek-ocr`, `anthropic` or `none` |
 | `LOCAL_MAX_PAGES`, `LOCAL_MIN_CONFIDENCE` | Local reader: PDF pages read (default 5) and the OCR confidence below which a value is flagged (default 85) |
 | `OCR_BASE_URL`, `OCR_API_KEY`, `OCR_MODEL` | DeepSeek-OCR 2 server address (e.g. `http://<gpu-server>:8000/v1`), optional key, model name |
@@ -282,7 +289,7 @@ References: [model card](https://huggingface.co/deepseek-ai/DeepSeek-OCR-2) · [
 
 ## 11. Going live
 
-See **[docs/GO-LIVE.md](docs/GO-LIVE.md)**: hosting architecture on Render (web service + PostgreSQL + persistent disk, ≈ US$32/month), role matrix, security, go-live steps, the login list format and day-to-day operations. Deployment is defined in `render.yaml`; the build switches the database to PostgreSQL automatically (`scripts/use-postgres.mjs`, migrations in `prisma/migrations-postgres/`).
+See **[docs/GO-LIVE.md](docs/GO-LIVE.md)**: hosting architecture on Vercel + Supabase (≈ US$45/month on the Pro plans), Supabase setup, role matrix, security, go-live steps, the login list format and day-to-day operations. The Vercel build (`vercel-build`) applies migrations and adds missing master lists before each release.
 
 ## 12. Pending business clarifications
 
@@ -311,7 +318,7 @@ Each rule below was implemented in a safe interim way that is easy to change. Pl
 | 19 | May documents be sent to an external AI service? | Not needed: the local reader keeps them on the portal server |
 | 20 | Advance rules: stage, cap, adjustment, CAPEX effect | Approved POs only; capped at PO value; adjusted against invoices; never CAPEX |
 | 21 | Which fields must be read from documents? | Number, date, vendor, GSTIN, reference, amounts; all editable |
-| 22 | Is storing records and documents in Render's Singapore region acceptable? | Planned hosting; confirm with IT |
+| 22 | Is storing records and documents with Supabase / Vercel in the Mumbai region acceptable? | Planned hosting; confirm with IT |
 | 23 | Who may permanently delete records? | Admin only, with a reason; approved invoices must be revoked first |
 
 ## 13. Known limitations and next steps

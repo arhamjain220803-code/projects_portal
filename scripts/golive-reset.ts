@@ -7,13 +7,14 @@
  *          email links, AI extractions, stores, the audit log, and every user except --keep.
  * Keeps:   categories + subcategories, project formats and settings (unless --masters is given).
  *
- * Safety: refuses to run without --yes. On SQLite the database file is copied to prisma/backups/
- * first and uploaded files are moved to storage/backup-<time>/ (not deleted). On PostgreSQL take a
- * backup/snapshot in your hosting dashboard before running.
+ * Safety: refuses to run without --yes. Take a backup in Supabase first (Database -> Backups on the
+ * Pro plan, or pg_dump with DIRECT_URL). Document files are deleted from the Supabase bucket; with
+ * local storage (development only) the folder is moved aside to storage/backup-<time>/ instead.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
+import { removeFiles, storageKind } from "../src/lib/storage";
 
 const args = process.argv.slice(2);
 const flag = (f: string) => args.includes(f);
@@ -28,21 +29,11 @@ async function main() {
     process.exit(1);
   }
   const keep = value("--keep")?.toLowerCase();
-  const url = process.env.DATABASE_URL ?? "";
   const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+  console.log("Make sure a database backup was taken in Supabase before running this.");
 
-  if (url.startsWith("file:")) {
-    const dbFile = path.resolve("prisma", url.slice(5).replace(/^\.\//, ""));
-    const backupDir = path.resolve("prisma", "backups");
-    fs.mkdirSync(backupDir, { recursive: true });
-    const backup = path.join(backupDir, `${path.basename(dbFile, ".db")}-before-golive-${stamp}.db`);
-    fs.copyFileSync(dbFile, backup);
-    console.log(`Database backed up to ${backup}`);
-  } else {
-    console.log("PostgreSQL: make sure a backup/snapshot was taken in the hosting dashboard.");
-  }
-
-  const prisma = new PrismaClient();
+  // One long transaction: use the session connection (DIRECT_URL), not the transaction pooler.
+  const prisma = new PrismaClient({ datasourceUrl: process.env.DIRECT_URL?.trim() || process.env.DATABASE_URL });
   try {
     if (keep && !(await prisma.user.findUnique({ where: { email: keep } }))) throw new Error(`--keep user ${keep} does not exist`);
     const docs = await prisma.document.findMany({ select: { storedPath: true } });
@@ -77,9 +68,13 @@ async function main() {
       return c;
     });
 
-    // Uploaded files: move (not delete) the storage folder aside.
+    if (storageKind() !== "local") {
+      await removeFiles(docs.map((d) => d.storedPath));
+      if (docs.length) console.log(`Deleted ${docs.length} document files from Supabase Storage.`);
+    }
+    // Local development storage: move (not delete) the folder aside.
     const root = path.resolve(process.env.STORAGE_DIR ?? "./storage/uploads");
-    if (fs.existsSync(root) && docs.length) {
+    if (storageKind() === "local" && fs.existsSync(root) && docs.length) {
       const aside = path.join(path.dirname(root), `backup-${stamp}`);
       fs.renameSync(root, aside);
       fs.mkdirSync(root, { recursive: true });

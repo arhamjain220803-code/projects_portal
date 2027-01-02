@@ -48,7 +48,27 @@ async function seedMasters() {
       await prisma.subcategory.createMany({ data: subs.map((s) => ({ categoryId: c.id, name: s })) });
     }
   }
+  await bootstrapAdmin();
   console.log("Master lists ready. Create logins with: npm run users:import -- users.csv");
+}
+
+/**
+ * First Admin for a brand-new database (e.g. on Vercel, which has no command line):
+ * set BOOTSTRAP_ADMIN_EMAIL, BOOTSTRAP_ADMIN_NAME and BOOTSTRAP_ADMIN_PASSWORD in the hosting settings.
+ * Only runs while the database has no users; the password is temporary (must be changed at first sign-in).
+ */
+async function bootstrapAdmin() {
+  const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.BOOTSTRAP_ADMIN_PASSWORD ?? "";
+  if (!email || (await prisma.user.count()) > 0) return;
+  if (password.length < 10) {
+    console.log("BOOTSTRAP_ADMIN_PASSWORD must be at least 10 characters - first Admin not created.");
+    return;
+  }
+  const name = process.env.BOOTSTRAP_ADMIN_NAME?.trim() || email;
+  const u = await prisma.user.create({ data: { email, name, role: "ADMIN", passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
+  await prisma.auditLog.create({ data: { userId: null, action: "USER_CREATED", entityType: "USER", entityId: u.id, after: JSON.stringify({ email, name, role: "ADMIN", source: "bootstrap" }) } });
+  console.log(`First Admin created: ${email} (temporary password from BOOTSTRAP_ADMIN_PASSWORD - remove that setting now).`);
 }
 
 async function main() {
